@@ -15,7 +15,9 @@ CLAMRT=${CLAMRT:-}; if [ ! -x "$CLAMRT" ]; then CLAMRT=$T/clamrt; printf '#!/bin
 setcfg clamscan "$(command -v $CLAMSCAN)"; setcfg freshclam "$(command -v $FRESHCLAM)"; setcfg clamd "$(command -v $CLAMD 2>/dev/null)"; setcfg clamdscan "$(command -v $CLAMDSCAN 2>/dev/null)"; [ -n "$CERTS" ] && setcfg certs_dir "$CERTS"
 BAD() { printf '\xde\xad\xbe\xef\xca\xfe\x01\x23 payload %s' "$1"; }
 P=0; F=0; S=0
-chk() { if eval "$2"; then echo "PASS: $1"; P=$((P+1)); else echo "FAIL: $1"; F=$((F+1)); fi; }
+chk() { if eval "$2"; then LAST=0; echo "PASS: $1"; P=$((P+1)); else LAST=1; echo "FAIL: $1"; F=$((F+1)); fi; }
+# after a failed check, show what the program said (CI has no other way to see it)
+diag() { [ "$LAST" = 0 ] && return 0; local f; ls -la $T/home/data/reports; cat $T/home/config/clamgui.conf; for f in "$@"; do echo "--- $f"; tail -n 30 "$f"; done; }
 skip() { echo "SKIP: $1"; S=$((S+1)); }
 NEWEST() { ls -t $T/home/data/reports/scan-*.log | head -1; }
 
@@ -130,6 +132,7 @@ chk "sandbox restore keeps the item in the vault and the original path empty" "$
 EV=$T/evidence.json; $GUI --export-evidence $EV >$T/o21.txt 2>&1; chk "evidence export writes manifest + signature" "[ -s $EV ] && ls $EV.sig $EV.hmac >/dev/null 2>&1 | grep -q . || [ -s $EV.sig ] || [ -s $EV.hmac ]"
 chk "evidence manifest lists both items with their hashes" "grep -q $ORIGSHA $EV && grep -q $IDB $EV"
 $GUI --verify-export $EV >$T/o22.txt 2>&1; chk "verify accepts an untouched export" "[ $? -eq 0 ]"
+diag $T/o22.txt
 cp $EV $T/ev_t.json; cp $EV.sig $T/ev_t.json.sig 2>/dev/null; cp $EV.pub.pem $T/ev_t.json.pub.pem 2>/dev/null; cp $EV.hmac $T/ev_t.json.hmac 2>/dev/null
 sed -i "s/$ORIGSHA/0000000000000000000000000000000000000000000000000000000000000000/" $T/ev_t.json
 $GUI --verify-export $T/ev_t.json >$T/o23.txt 2>&1; chk "verify rejects a tampered manifest (exit 2)" "[ $? -eq 2 ]"
@@ -287,9 +290,11 @@ if command -v Xvfb >/dev/null && command -v xdotool >/dev/null; then
   export DISPLAY=:79; pkill -f "Xvfb :79" 2>/dev/null; (Xvfb :79 -screen 0 1000x720x24 >/dev/null 2>&1 &); sleep 1
   for t in 0 1 2 3 4 5 6 7 8 9 10 11; do ($GUI --tab $t >$T/g$t.out 2>&1 &); sleep 1; GP=$(pgrep -f -- "$GUI --tab $t" | head -1); [ -n "$GP" ] && kill -0 $GP 2>/dev/null; chk "GUI tab $t opens and stays up" "[ -n \"$GP\" ] && kill -0 $GP"; pkill -TERM -f -- "$GUI --tab $t"; sleep .5; done
   chk "GUI printed no runtime errors on any tab" "! cat $T/g?.out | grep -qE 'ERROR|Sanitizer|runtime error|Assertion'"
+  diag $T/g?.out
   setcfg action 0; rm -f $T/home/data/reports/*
   ($GUI $T/in >$T/gscan.out 2>&1 &); sleep 4
   chk "GUI scan started from the command line wrote an infected report" "ls $T/home/data/reports/scan-*-infected.log >/dev/null 2>&1"
+  diag $T/gscan.out $T/home/data/reports/*.log
   pkill -TERM -f -- "$GUI $T/in"; sleep 1; chk "SIGTERM closes the GUI" "! pgrep -f -- \"$GUI $T/in\" >/dev/null"
   # killing the GUI mid-scan must also stop clamscan
   ($GUI $T/many >$T/gbig.out 2>&1 &); sleep 0.6; pkill -TERM -f -- "$GUI $T/many"; sleep 1.5
@@ -382,6 +387,7 @@ if command -v openssl >/dev/null; then
   $GUI --rules-install $T/rp/demo.yar >$T/v13.txt 2>&1; chk "v5: no publisher key -> nothing is installed" "[ $? -eq 2 ] && ! ls $T/home/data/db/*.yar >/dev/null 2>&1"
   setcfg rules_pubkey $T/rp/pub.pem
   $GUI --rules-install $T/rp/demo.yar >$T/v14.txt 2>&1; chk "v5: a correctly signed pack installs" "[ $? -eq 0 ] && $GUI --rules-list | grep -qx demo"
+  diag $T/v14.txt
   setcfg action 0; $GUI --scan $T/rp/target.txt >$T/v15.txt 2>&1; chk "v5: the installed rule detects its target" "[ $? -eq 1 ] && grep -q 'YARA.Demo_Pack' $T/v15.txt"
   $GUI --rules-remove demo >/dev/null 2>&1; $GUI --scan $T/rp/target.txt >/dev/null 2>&1; chk "v5: removing the pack removes the detection" "[ $? -eq 0 ]"
   cp $T/rp/demo.yar $T/rp/tamper.yar; cp $T/rp/demo.yar.sig $T/rp/tamper.yar.sig; echo '// edited' >> $T/rp/tamper.yar
@@ -461,12 +467,14 @@ CEOF
     $T/xdnd $WID "file://$T/drop%20dir
 "; sleep 4
     chk "v4: a folder dropped on the window (percent-encoded URI) is scanned" "grep -l 'dropped.bin' $T/home/data/reports/scan-*-infected.log >/dev/null 2>&1"
+    diag $T/gdnd.out
     xdotool mousemove --window $WID 1000 36 click 1; sleep 1; WID=$(xdotool search --onlyvisible --name 'ClamGUI v5' | head -1)
     chk "v4: theme button rebuilds the window and saves the choice" "[ -n \"$WID\" ] && grep -q '^theme=1' $T/home/config/clamgui.conf && kill -0 $DP"
     xdotool windowsize $WID 1500 950; sleep 1; for k in 1 2 3 4 5 6 7 8 9 0; do xdotool key --window $WID ctrl+$k; sleep .2; done
     chk "v4: keyboard page shortcuts and resizing keep the GUI alive" "kill -0 $DP"
     xdotool key --window $WID Escape; sleep .5; chk "v4: Escape does not close the program" "kill -0 $DP"
     xdotool key --window $WID ctrl+q; sleep 1.5; chk "v4: Ctrl+Q quits" "! kill -0 $DP 2>/dev/null"
+    diag $T/gdnd.out
     kill $DP 2>/dev/null; setcfg theme 0; pkill -f "Xvfb :79"; sleep 1; rm -f /tmp/.X79-lock /tmp/.X11-unix/X79
   else skip "drag-and-drop test (libX11 headers missing)"; fi
 else skip "v4 GUI tests (Xvfb/xdotool/gcc missing)"; fi

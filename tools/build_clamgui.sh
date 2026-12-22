@@ -9,7 +9,7 @@ if [ "$t" = win ]; then
     -lcomctl32 -lole32 -luuid -lgdi32 -lws2_32 -lshell32 -ladvapi32 -lcomdlg32 -lwinspool
   x86_64-w64-mingw32-strip "$O/clamgui_v${v}_win64.exe"
 else
-  case $san in none) f=(-O2); n=clamgui_v${v}_linux_x86_64;; asan) f=(-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer); n=clamgui_v${v}_asan;; tsan) f=(-O1 -g -fsanitize=thread); n=clamgui_v${v}_tsan;; *) die "san: none|asan|tsan";; esac
+  case $san in none) f=(-O2); n=clamgui_v${v}_linux_x86_64;; asan) f=(-O1 -g -fsanitize="address,undefined" -fno-omit-frame-pointer); n=clamgui_v${v}_asan;; tsan) f=(-O1 -g -fsanitize=thread); n=clamgui_v${v}_tsan;; *) die "san: none|asan|tsan";; esac
   # shellcheck disable=SC2046
   g++ "${W[@]}" "${f[@]}" -o "$O/$n" "$src" $(fltk-config --cxxflags --ldstaticflags) -pthread
   [ "$san" = none ] && strip "$O/$n"

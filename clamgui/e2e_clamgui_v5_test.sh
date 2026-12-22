@@ -1,6 +1,6 @@
 #!/bin/bash
-# ClamGUI v3 regression tests (headless CLI paths + GUI smoke under Xvfb).
-# usage: CLAMSCAN=/path/clamscan FRESHCLAM=... CERTS=/path/certs [CLAMD=...] ./e2e_clamgui_v3_test.sh /path/to/clamgui_v3
+# ClamGUI v5 regression tests (headless CLI paths + GUI smoke under Xvfb).
+# usage: CLAMSCAN=/path/clamscan FRESHCLAM=... CERTS=/path/certs [CLAMD=...] ./e2e_clamgui_v5_test.sh /path/to/clamgui_v5
 # The GUI part needs Xvfb + xdotool and is skipped when they are missing.  crontab tests need `crontab`.
 set -u
 GUI=$1; PN=$(basename "$GUI" | cut -c1-15)   # the kernel truncates process names to 15 chars: pgrep/pkill -x must use the truncated name
@@ -10,6 +10,8 @@ pkill -x "$PN" 2>/dev/null; rm -rf $T; mkdir -p $T/home/config $T/home/data/db $
 printf 'Test.Sig:0:*:deadbeefcafe0123\n' > $T/home/data/db/t.ndb
 setcfg() { grep -v "^$1=" $T/home/config/clamgui.conf > $T/c.tmp 2>/dev/null; echo "$1=$2" >> $T/c.tmp; mv $T/c.tmp $T/home/config/clamgui.conf; }
 : > $T/home/config/clamgui.conf
+# v5 FIX: the supervisor tests needed a hand-placed clamrt in /tmp. Use $CLAMRT, else a stand-in that just stays running.
+CLAMRT=${CLAMRT:-}; if [ ! -x "$CLAMRT" ]; then CLAMRT=$T/clamrt; printf '#!/bin/sh\nexec sleep 1000\n' > $CLAMRT; chmod +x $CLAMRT; fi
 setcfg clamscan "$(command -v $CLAMSCAN)"; setcfg freshclam "$(command -v $FRESHCLAM)"; setcfg clamd "$(command -v $CLAMD 2>/dev/null)"; setcfg clamdscan "$(command -v $CLAMDSCAN 2>/dev/null)"; [ -n "$CERTS" ] && setcfg certs_dir "$CERTS"
 BAD() { printf '\xde\xad\xbe\xef\xca\xfe\x01\x23 payload %s' "$1"; }
 P=0; F=0; S=0
@@ -17,8 +19,8 @@ chk() { if eval "$2"; then echo "PASS: $1"; P=$((P+1)); else echo "FAIL: $1"; F=
 skip() { echo "SKIP: $1"; S=$((S+1)); }
 NEWEST() { ls -t $T/home/data/reports/scan-*.log | head -1; }
 
-$GUI --version | grep -q 'ClamGUI v3' ; chk "version string carries v3" "[ $? -eq 0 ]"
-$GUI --help | grep -q 'v3' ; chk "usage text carries v3" "[ $? -eq 0 ]"
+$GUI --version | grep -q 'ClamGUI v5' ; chk "version string carries v5" "[ $? -eq 0 ]"
+$GUI --help | grep -q 'v5' ; chk "usage text carries v5" "[ $? -eq 0 ]"
 echo clean > $T/in/ok.txt
 $GUI --scan $T/in/ok.txt >$T/o1.txt 2>&1; chk "clean file -> exit 0" "[ $? -eq 0 ]"
 chk "clean scan report is named -clean.log" "NEWEST | grep -q -- '-clean.log'"
@@ -28,7 +30,7 @@ chk "infected tree -> exit 1" "[ $RC -eq 1 ]"
 chk "FOUND line shows threat and path" "grep -q 'FOUND: $T/in/evil.bin: Test.Sig' $T/o2.txt"
 chk "path containing ': ' parsed correctly" "grep -q 'FOUND: $T/in/sub dir/we: ird  name.bin: Test.Sig' $T/o2.txt"
 chk "infected report is named -infected.log and lists the threat" "NEWEST | grep -q -- '-infected.log' && grep -q 'evil.bin' \$(NEWEST)"
-(cd $T/in && $GUI --scan -- -dash.bin >$T/o3.txt 2>&1); chk "path starting with '-' is scanned as a path (not an option)" "grep -q 'FOUND: ./-dash.bin' $T/o3.txt"
+(cd $T/in && $GUI --scan -- -dash.bin >$T/o3.txt 2>&1); chk "path starting with '-' is scanned as a path (not an option)" "grep -q 'FOUND: $T/in/-dash.bin' $T/o3.txt"
 $GUI --scan -x >$T/o4.txt 2>&1; chk "unknown option rejected with exit 2" "[ $? -eq 2 ]"
 ln -s $T/in/evil.bin $T/lnk_dir_target 2>/dev/null; mkdir -p $T/lk; ln -s $T/in/evil.bin $T/lk/link.bin; $GUI --scan $T/lk >$T/o5.txt 2>&1
 chk "symlinks are not followed (no detection through a link)" "! grep -q FOUND $T/o5.txt"
@@ -71,7 +73,9 @@ setcfg action 0
 
 # ---- error paths
 cp $T/home/config/clamgui.conf $T/conf.bak; setcfg clamscan /nonexistent/clamscan
+if [ -x /usr/bin/clamscan ] || [ -x /usr/local/bin/clamscan ]; then skip "missing-clamscan message (a system clamscan is auto-detected)"; else
 $GUI --scan $T/in/ok.txt >$T/o10.txt 2>&1; RC=$?; chk "missing clamscan -> clear message, exit 2" "[ $RC -eq 2 ] && grep -q 'clamscan was not found' $T/o10.txt"
+fi
 cp $T/conf.bak $T/home/config/clamgui.conf
 mkdir -p $T/emptydb; setcfg db_dir $T/emptydb; $GUI --scan $T/in/ok.txt >$T/o11.txt 2>&1; chk "empty database dir -> asks for an update, exit 2" "[ $? -eq 2 ] && grep -q 'no virus database' $T/o11.txt"
 setcfg db_dir $T/home/data/db
@@ -189,7 +193,7 @@ mkdir -p $T/dl; echo readme > $T/dl/readme.txt; printf 'MZ\x90\x00 exe' > $T/dl/
 $GUI --scan-recent $T/dl --days 1 >$T/o34.txt 2>&1; RC=$?; chk "--scan-recent scans the recent files (exit 0)" "[ $RC -eq 0 ] && grep -q 'Scanned 5' $T/o34.txt"
 FIRST=$(grep -m1 -oE 'invoice.pdf.exe|setup.exe|readme.txt|doc.pdf|photo.jpg.zip' $T/home/data/reports/scan-*.log | head -1)
 chk "report header shows the reason 'recent files'" "grep -q 'recent' \$(NEWEST)"
-touch -d '30 days ago' $T/dl/readme.txt; $GUI --scan-recent $T/dl --days 7 >$T/o35.txt 2>&1; chk "files older than --days are skipped" "grep -q 'Scanned 4' $T/o35.txt"
+touch -d '30 days ago' $T/dl/readme.txt; $GUI --scan-recent $T/dl --days 7 >$T/o35.txt 2>&1; chk "files older than --days are skipped; unchanged clean ones come from the cache" "grep -q '4 unchanged file' $T/o35.txt && grep -q 'Scanned 0' $T/o35.txt"
 
 # ---- notifications (stub notify-send on PATH)
 mkdir -p $T/bin; printf '#!/bin/sh\necho "$@" >> %s/notify.log\n' $T > $T/bin/notify-send; chmod +x $T/bin/notify-send; : > $T/notify.log
@@ -221,7 +225,7 @@ $GUI --print-systemd-unit | grep -q 'ExecStart=.*--service' ; chk "systemd unit 
 
 # ---- supervisor (--service): real clamd, orderly SIGTERM
 if [ -x "$(command -v $CLAMD)" ]; then
-  setcfg rt_paths $T/in; setcfg clamrt /tmp/clamrt_v4; ( $GUI --service >$T/svc.out 2>&1 & echo $! > $T/svc.pid ); for i in $(seq 1 60); do grep -q 'clamd is ready\|ready' $T/svc.out 2>/dev/null && break; sleep 1; done
+  setcfg rt_paths $T/in; setcfg clamrt $CLAMRT; ( $GUI --service >$T/svc.out 2>&1 & echo $! > $T/svc.pid ); for i in $(seq 1 60); do grep -q 'clamd is ready\|ready' $T/svc.out 2>/dev/null && break; sleep 1; done
   chk "supervisor starts clamd and reports it ready" "grep -qi 'clamd started' $T/svc.out && grep -qi 'ready' $T/svc.out"
   chk "clamd socket exists while the supervisor runs" "ls $T/home/data/clamd.sock >/dev/null 2>&1 || ls $T/home/data/*.sock >/dev/null 2>&1 || pgrep -f 'clamd.*--config-file' >/dev/null"
   kill -TERM $(cat $T/svc.pid); for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 $(cat $T/svc.pid) 2>/dev/null || break; sleep 1; done
@@ -249,9 +253,10 @@ if command -v Xvfb >/dev/null && command -v xdotool >/dev/null; then
     (stalonetray --geometry 4x1+0+0 --icon-size 24 -bg '#222222' >/dev/null 2>&1 &); sleep 1
     setcfg dl_watch 0; setcfg usb_autoscan 0; setcfg engine 0
     ($GUI >$T/gtray.out 2>&1 &); sleep 3
+    xdotool windowmove $(xdotool search --onlyvisible --name 'ClamGUI' | head -1) 0 100; sleep 1    # keep the tray icon uncovered
     import -window root $T/tray.png 2>/dev/null; chk "tray: status icon docked and drawn (grey = protection off)" "convert $T/tray.png -crop 1x1+11+11 txt:- | tail -1 | grep -q '(140,140,140)'"
     WID=$(xdotool search --onlyvisible --name 'ClamGUI' 2>/dev/null | head -1); xdotool windowfocus ${WID:-0} 2>/dev/null
-    xdotool key --window ${WID:-0} Escape 2>/dev/null; sleep 1
+    xdotool key --window ${WID:-0} ctrl+q 2>/dev/null; sleep 1
     chk "tray: closing the window keeps the program running (close to tray)" "pgrep -x $PN >/dev/null"
     pkill -TERM -x "$PN"; sleep 3; chk "tray: SIGTERM still exits while hidden" "! pgrep -x $PN >/dev/null"
     pkill stalonetray
@@ -280,7 +285,7 @@ HOME=$T/curlhome CURL_HOME=$T/curlhome $GUI --lookup $ORIGSHA >$T/o52.txt 2>&1; 
 # ---- GUI smoke (Xvfb)
 if command -v Xvfb >/dev/null && command -v xdotool >/dev/null; then
   export DISPLAY=:79; pkill -f "Xvfb :79" 2>/dev/null; (Xvfb :79 -screen 0 1000x720x24 >/dev/null 2>&1 &); sleep 1
-  for t in 0 1 2 3 4 5 6 7 8; do ($GUI --tab $t >$T/g$t.out 2>&1 &); sleep 1; GP=$(pgrep -f -- "$GUI --tab $t" | head -1); [ -n "$GP" ] && kill -0 $GP 2>/dev/null; chk "GUI tab $t opens and stays up" "[ -n \"$GP\" ] && kill -0 $GP"; pkill -TERM -f -- "$GUI --tab $t"; sleep .5; done
+  for t in 0 1 2 3 4 5 6 7 8 9 10 11; do ($GUI --tab $t >$T/g$t.out 2>&1 &); sleep 1; GP=$(pgrep -f -- "$GUI --tab $t" | head -1); [ -n "$GP" ] && kill -0 $GP 2>/dev/null; chk "GUI tab $t opens and stays up" "[ -n \"$GP\" ] && kill -0 $GP"; pkill -TERM -f -- "$GUI --tab $t"; sleep .5; done
   chk "GUI printed no runtime errors on any tab" "! cat $T/g?.out | grep -qE 'ERROR|Sanitizer|runtime error|Assertion'"
   setcfg action 0; rm -f $T/home/data/reports/*
   ($GUI $T/in >$T/gscan.out 2>&1 &); sleep 4
@@ -291,6 +296,180 @@ if command -v Xvfb >/dev/null && command -v xdotool >/dev/null; then
   chk "GUI killed mid-scan leaves no clamscan child behind" "! pgrep -f 'clamscan.*many' >/dev/null"
   pkill -f "Xvfb :79"
 else skip "GUI smoke tests (Xvfb/xdotool missing)"; fi
+
+# ======================================================================== v4 regression tests
+setcfg action 2; setcfg engine 0; setcfg excludes ''
+# CRITICAL: a directory name containing a newline must never make another file look infected
+mkdir -p $T/victim; echo precious > $T/victim/keep.txt
+EVIL="$T/spoof/evil
+$T/victim"; mkdir -p "$EVIL"; BAD s > "$EVIL/keep.txt"; BAD r > $T/spoof/real.bin
+$GUI --scan $T/spoof >$T/o60.txt 2>&1
+chk "v4: spoofed path is NOT deleted (the unrelated file survives)" "grep -q precious $T/victim/keep.txt"
+chk "v4: spoofed detection is reported as NOT CONFIRMED" "grep -q 'NOT CONFIRMED' $T/o60.txt"
+chk "v4: the genuine detection in the same scan is still deleted" "[ ! -e $T/spoof/real.bin ] && grep -q 'real.bin: .*\[deleted\]' $T/o60.txt"
+setcfg action 0
+# CRLF configuration file (edited on Windows)
+cp $T/home/config/clamgui.conf $T/conf.bak; sed -i 's/$/\r/' $T/home/config/clamgui.conf; $GUI --scan $T/in/ok.txt >$T/o61.txt 2>&1; chk "v4: a CRLF config file still works" "[ $? -eq 0 ]"; cp $T/conf.bak $T/home/config/clamgui.conf
+rm -f $T/home/data/reports/*; $GUI --scan $T/in/ok.txt >/dev/null 2>&1; $GUI --scan $T/in/ok.txt >/dev/null 2>&1; $GUI --scan $T/in/ok.txt >/dev/null 2>&1
+chk "v4: scans within the same second keep separate reports" "[ \$(ls $T/home/data/reports/scan-*.log | wc -l) -eq 3 ]"
+$GUI --sha256 >/dev/null 2>&1; chk "v4: --sha256 without files is a usage error" "[ $? -eq 2 ]"
+# unreadable quarantine index must never be replaced
+setcfg action 1; QI=$T/home/data/quarantine/index.tsv; mkdir -p $T/home/data/quarantine; [ -e $QI ] && mv $QI $T/index.bak; mkdir $QI; BAD qi > $T/in/qi.bin
+$GUI --scan $T/in/qi.bin >$T/o62.txt 2>&1; chk "v4: unreadable quarantine index -> file left in place" "[ -e $T/in/qi.bin ] && grep -q 'nothing was moved' $T/o62.txt"
+rmdir $QI; [ -e $T/index.bak ] && mv $T/index.bak $QI; rm -f $T/in/qi.bin; setcfg action 0
+# SIGTERM on a headless scan must stop clamscan too (stand-in scanner that stays running)
+printf '#!/bin/sh\nsleep 311\n' > $T/slowscan; chmod +x $T/slowscan; cp $T/home/config/clamgui.conf $T/conf.bak; setcfg clamscan $T/slowscan
+$GUI --scan $T/in/ok.txt >/dev/null 2>&1 & HP=$!; sleep 1; pgrep -f 'sleep 311' >/dev/null; WAS=$?; kill -TERM $HP; wait $HP 2>/dev/null; sleep 1
+chk "v4: SIGTERM on a headless scan leaves no scanner behind" "[ $WAS -eq 0 ] && ! pgrep -f 'sleep 311' >/dev/null"
+cp $T/conf.bak $T/home/config/clamgui.conf
+# crontab safety (fake crontab so the real one is untouched)
+mkdir -p $T/cr; cat > $T/cr/crontab <<FAKE
+#!/bin/sh
+if [ "\$1" = -l ]; then [ -e $T/cr/fail ] && { echo "crontab: permission denied"; exit 1; }; cat $T/cr/tab 2>/dev/null || { echo "no crontab for x" >&2; exit 1; }; else cat "\$1" > $T/cr/tab; fi
+FAKE
+chmod +x $T/cr/crontab; setcfg sched_update_on 1; setcfg sched_update_time 03:15; setcfg sched_scan_on 0
+echo '1 1 * * * /bin/keep' > $T/cr/tab; : > $T/cr/fail; PATH=$T/cr:$PATH $GUI --install-schedule >$T/o63.txt 2>&1; RC=$?; rm $T/cr/fail
+chk "v4: a failing 'crontab -l' changes nothing" "[ $RC -ne 0 ] && [ \"\$(cat $T/cr/tab)\" = '1 1 * * * /bin/keep' ]"
+printf '# BEGIN clamgui\n5 5 * * * /bin/mine\n' > $T/cr/tab; PATH=$T/cr:$PATH $GUI --install-schedule >$T/o64.txt 2>&1; RC=$?
+chk "v4: an unterminated marker does not delete later crontab lines" "[ $RC -ne 0 ] && grep -q /bin/mine $T/cr/tab"
+rm $T/cr/tab; mkdir -p "$T/pc%t"; cp $GUI "$T/pc%t/clamgui"; PATH=$T/cr:$PATH "$T/pc%t/clamgui" --install-schedule >$T/o65.txt 2>&1
+chk "v4: '%' in the program path is escaped for cron" "grep -qF 'pc\\%t/clamgui' $T/cr/tab"
+setcfg sched_update_on 0
+# a bad policy download must not destroy the cached good one
+mkdir -p $T/pol4; printf 'action=0\nmax_file_mb=55\n' > $T/pol4/src; CLAMGUI_POLICY_KEY=$PK $GUI --policy-sign $T/pol4/src | tail -1 > $T/pol4/sig; cat $T/pol4/src $T/pol4/sig > $T/pol4/p.txt
+(cd $T/pol4 && exec python3 -m http.server $((MP+1)) --bind 127.0.0.1 >/dev/null 2>&1) & HS=$!; sleep 1
+U=http://127.0.0.1:$((MP+1))/p.txt; CLAMGUI_POLICY=$U CLAMGUI_POLICY_KEY=$PK $GUI --scan $T/in/ok.txt >$T/o66.txt 2>&1; echo 'action=2' > $T/pol4/p.txt
+CLAMGUI_POLICY=$U CLAMGUI_POLICY_KEY=$PK $GUI --scan $T/in/ok.txt >$T/o67.txt 2>&1; kill $HS
+chk "v4: a forged policy download keeps the last verified cache" "grep -q max_file_mb=55 $T/home/data/policy.cache && grep -q 'signature verified' $T/o67.txt"
+rm -f $T/home/data/policy.cache
+if [ -w /opt ]; then mkdir -p "/opt/cg test4"; cp $GUI "/opt/cg test4/clamgui"; "/opt/cg test4/clamgui" --print-systemd-unit >$T/o68.txt; rm -rf "/opt/cg test4"
+  chk "v4: systemd ExecStart is quoted when the path has spaces" "grep -q '^ExecStart=\"/opt/cg test4/clamgui\" ' $T/o68.txt"; else skip "systemd quoting (no /opt access)"; fi
+
+# ======================================================================== v5 feature tests
+setcfg action 2; setcfg engine 0; setcfg excludes ''; setcfg verdict_cache 1; setcfg skip_unchanged 0; rm -f $T/home/data/audit.log $T/home/data/clamd.sock
+# ---- allow list
+mkdir -p $T/al; BAD allowme > $T/al/fp.bin; SHA=$(sha256sum $T/al/fp.bin | cut -d' ' -f1)
+$GUI --allow $SHA --note "vendor tool" >$T/v1.txt 2>&1; chk "v5: --allow accepts a SHA-256" "[ $? -eq 0 ] && $GUI --allow-list | grep -q $SHA"
+$GUI --scan $T/al >$T/v2.txt 2>&1; chk "v5: an allowed file survives a delete-action scan and counts as clean (exit 0)" "[ $? -eq 0 ] && [ -e $T/al/fp.bin ] && grep -q 'allowed (false positive list)' $T/v2.txt"
+setcfg allow_list 0; cp $T/al/fp.bin $T/al/copy.bin; $GUI --scan $T/al/copy.bin >$T/v3.txt 2>&1; chk "v5: the allow list can be switched off" "[ $? -eq 1 ] && [ ! -e $T/al/copy.bin ]"; setcfg allow_list 1
+echo changed >> $T/al/fp.bin; $GUI --scan $T/al >$T/v4.txt 2>&1; chk "v5: changed content is no longer allowed" "[ $? -eq 1 ] && [ ! -e $T/al/fp.bin ]"
+$GUI --allow nothex >/dev/null 2>&1; chk "v5: --allow rejects a malformed hash" "[ $? -eq 2 ]"
+$GUI --unallow $SHA >/dev/null 2>&1; chk "v5: --unallow removes the entry" "[ $? -eq 0 ] && ! $GUI --allow-list | grep -q $SHA"
+$GUI --allow $SHA --days soon >/dev/null 2>&1; chk "v5: a bad --days value is an error, not a permanent entry" "[ $? -eq 2 ] && ! $GUI --allow-list | grep -q $SHA"
+# ---- audit log
+$GUI --audit-verify >$T/v5.txt 2>&1; chk "v5: audit chain verifies" "[ $? -eq 0 ] && grep -q 'chain intact' $T/v5.txt"
+chk "v5: scans, detections and allow-list changes are logged" "grep -q '	scan	' $T/home/data/audit.log && grep -q '	detection	' $T/home/data/audit.log && grep -q '	allow-add	' $T/home/data/audit.log"
+HEAD=$($GUI --audit-head); cp $T/home/data/audit.log $T/audit.bak
+sed -i '$d' $T/home/data/audit.log; $GUI --audit-verify "$HEAD" >$T/v6.txt 2>&1; chk "v5: cutting the end of the log is caught with the saved head" "[ $? -eq 2 ] && grep -q ALTERED $T/v6.txt"
+cp $T/audit.bak $T/home/data/audit.log; sed -i '2s/	scan	\|	detection	\|	allow-add	/	nothing	/' $T/home/data/audit.log; $GUI --audit-verify >$T/v7.txt 2>&1; chk "v5: an edited line is caught" "[ $? -eq 2 ]"
+cp $T/audit.bak $T/home/data/audit.log
+CLAMGUI_AUDIT_KEY=other $GUI --audit-verify >/dev/null 2>&1; chk "v5: a different key does not verify the log" "[ $? -eq 2 ]"
+# ---- explain
+BAD ex > $T/al/invoice.pdf.exe; $GUI --explain $T/al/invoice.pdf.exe --threat Win.Trojan.Agent-1 >$T/v8.txt 2>&1
+chk "v5: --explain describes the signature name, hash and double extension" "[ $? -eq 0 ] && grep -q 'family Agent' $T/v8.txt && grep -q 'SHA-256: ' $T/v8.txt && grep -q 'double extension' $T/v8.txt && [ -e $T/al/invoice.pdf.exe ]"
+# ---- canaries
+mkdir -p $T/can; CF=$($GUI --canary-plant $T/can); chk "v5: canary planted" "[ -f \"$CF\" ]"
+$GUI --canary-check >/dev/null 2>&1; chk "v5: intact canary -> exit 0" "[ $? -eq 0 ]"
+$GUI --scan $T/can >$T/v9.txt 2>&1; chk "v5: scanning does not disturb a canary" "[ $? -eq 0 ] && $GUI --canary-check >/dev/null"
+mv "$CF" "$CF.locked"; $GUI --canary-check >$T/v10.txt 2>&1; chk "v5: a renamed canary -> exit 1, reported missing" "[ $? -eq 1 ] && grep -q '^missing' $T/v10.txt"
+mv "$CF.locked" "$CF"; echo x >> "$CF"; $GUI --canary-check >$T/v11.txt 2>&1; chk "v5: a modified canary is reported changed" "grep -q '^changed' $T/v11.txt"
+$GUI --canary-remove >$T/v12.txt 2>&1; chk "v5: removing canaries keeps a changed file" "[ -f \"$CF\" ] && grep -q '1 changed' $T/v12.txt"
+# ---- signed rule packs
+if command -v openssl >/dev/null; then
+  mkdir -p $T/rp; openssl genpkey -algorithm ed25519 -out $T/rp/k.pem 2>/dev/null; openssl pkey -in $T/rp/k.pem -pubout -out $T/rp/pub.pem
+  sign() { openssl pkeyutl -sign -inkey $T/rp/k.pem -rawin -in $1 -out $1.sig; }
+  printf 'rule Demo_Pack { strings: $a = "CLAMGUIPACKDEMO" condition: $a }\n' > $T/rp/demo.yar; sign $T/rp/demo.yar; echo CLAMGUIPACKDEMO > $T/rp/target.txt
+  $GUI --rules-install $T/rp/demo.yar >$T/v13.txt 2>&1; chk "v5: no publisher key -> nothing is installed" "[ $? -eq 2 ] && ! ls $T/home/data/db/*.yar >/dev/null 2>&1"
+  setcfg rules_pubkey $T/rp/pub.pem
+  $GUI --rules-install $T/rp/demo.yar >$T/v14.txt 2>&1; chk "v5: a correctly signed pack installs" "[ $? -eq 0 ] && $GUI --rules-list | grep -qx demo"
+  setcfg action 0; $GUI --scan $T/rp/target.txt >$T/v15.txt 2>&1; chk "v5: the installed rule detects its target" "[ $? -eq 1 ] && grep -q 'YARA.Demo_Pack' $T/v15.txt"
+  $GUI --rules-remove demo >/dev/null 2>&1; $GUI --scan $T/rp/target.txt >/dev/null 2>&1; chk "v5: removing the pack removes the detection" "[ $? -eq 0 ]"
+  cp $T/rp/demo.yar $T/rp/tamper.yar; cp $T/rp/demo.yar.sig $T/rp/tamper.yar.sig; echo '// edited' >> $T/rp/tamper.yar
+  $GUI --rules-install $T/rp/tamper.yar >$T/v16.txt 2>&1; chk "v5: an edited pack is refused" "[ $? -eq 2 ] && grep -q 'SIGNATURE INVALID' $T/v16.txt"
+  printf 'include/**/"/etc/passwd"\nrule x { condition: false }\n' > $T/rp/inc.yar; sign $T/rp/inc.yar; $GUI --rules-install $T/rp/inc.yar >$T/v17.txt 2>&1; chk "v5: 'include' is refused even when signed" "[ $? -eq 2 ] && grep -q \"'include'\" $T/v17.txt"
+  echo 'rule broken {' > $T/rp/broken.yar; sign $T/rp/broken.yar; $GUI --rules-install $T/rp/broken.yar >$T/v18.txt 2>&1; chk "v5: a pack ClamAV cannot load is refused" "[ $? -eq 2 ] && grep -q 'cannot load' $T/v18.txt"
+  $GUI --rules-remove '../t' >/dev/null 2>&1; chk "v5: rule pack names cannot contain paths" "[ $? -eq 2 ] && [ -f $T/home/data/db/t.ndb ]"
+  chk "v5: no temporary pack files are left behind" "! ls $T/home/data/tmp/pack-* >/dev/null 2>&1"
+else skip "rule packs (no openssl)"; fi
+# ---- verdict cache for folder scans
+setcfg action 0; setcfg skip_unchanged 1; rm -f $T/home/data/verdicts.tsv; mkdir -p $T/vc/sub; echo one > $T/vc/a.txt; echo two-two-two > $T/vc/sub/b.txt; BAD vc > $T/vc/bad.bin
+$GUI --scan $T/vc >$T/c1.txt 2>&1; $GUI --scan $T/vc >$T/c2.txt 2>&1; RC=$?
+chk "v5: the second folder scan skips unchanged clean files" "grep -q 'Scanned 3 files' $T/c1.txt && grep -q '2 unchanged file' $T/c2.txt && grep -q 'Scanned 1 files' $T/c2.txt"
+chk "v5: an infected file is never cached" "[ $RC -eq 1 ] && grep -q 'bad.bin: Test.Sig' $T/c2.txt"
+rm $T/vc/bad.bin; $GUI --scan $T/vc >$T/c3.txt 2>&1; chk "v5: everything cached -> clean, exit 0, report written" "[ $? -eq 0 ] && grep -q 'Scanned 0 files' $T/c3.txt && NEWEST | grep -q -- '-clean.log'"
+MT=$(stat -c %y $T/vc/a.txt); BAD swap > $T/vc/a.txt; touch -d "$MT" $T/vc/a.txt; $GUI --scan $T/vc >$T/c4.txt 2>&1; chk "v5: new content with a forged modification time is still scanned" "[ $? -eq 1 ] && grep -q 'a.txt: Test.Sig' $T/c4.txt"
+echo one > $T/vc/a.txt; $GUI --scan $T/vc >/dev/null 2>&1; printf 'New.Sig:0:*:74776f2d74776f\n' > $T/home/data/db/new.ndb
+$GUI --scan $T/vc >$T/c5.txt 2>&1; chk "v5: new definitions invalidate the cache" "[ $? -eq 1 ] && grep -q 'sub/b.txt: New.Sig' $T/c5.txt"
+rm $T/home/data/db/new.ndb; : > "$T/vc/new
+line"; $GUI --scan $T/vc >$T/c6.txt 2>&1; $GUI --scan $T/vc >$T/c7.txt 2>&1; chk "v5: a newline in any name switches the cache off for that scan" "! grep -q 'unchanged file' $T/c7.txt"
+rm "$T/vc/new
+line"; setcfg skip_unchanged 0
+# ---- confirmation through a running clamd, with clamscan fallback
+if [ -x "$(command -v $CLAMD)" ] && [ -x "$(command -v $CLAMDSCAN)" ]; then
+  setcfg action 2; mkdir -p $T/rtw; setcfg rt_paths $T/rtw; setcfg clamrt $CLAMRT
+  ( $GUI --service >$T/svc5.out 2>&1 & echo $! > $T/svc5.pid ); for i in $(seq 1 60); do grep -q 'clamd ready' $T/svc5.out 2>/dev/null && break; sleep 1; done
+  mkdir -p $T/dc; BAD dc > $T/dc/x.bin; $GUI --scan $T/dc >$T/d1.txt 2>&1
+  chk "v5: detections are confirmed by the running clamd, then acted on" "grep -q '(clamd)' $T/d1.txt && [ ! -e $T/dc/x.bin ] && grep -q '\[deleted\]' $T/d1.txt && ! grep -q 'NOT CONFIRMED' $T/d1.txt"
+  printf 'Late.Sig:0:*:6c6174652d6c617465\n' > $T/home/data/db/late.ndb; echo late-late-late > $T/dc/late.txt; $GUI --scan $T/dc >$T/d2.txt 2>&1
+  chk "v5: what clamd (older definitions) does not confirm is re-checked by clamscan" "[ \$(grep -c '^Confirming' $T/d2.txt) -eq 2 ] && [ ! -e $T/dc/late.txt ] && grep -q '\[deleted\]' $T/d2.txt"
+  rm $T/home/data/db/late.ndb
+  CF=$($GUI --canary-plant $T/can); echo y >> "$CF"; sleep 5; chk "v5: the background service reports a broken canary" "grep -q 'CANARY changed' $T/svc5.out"
+  $GUI --canary-remove >/dev/null 2>&1; kill -TERM $(cat $T/svc5.pid); sleep 3; setcfg action 0
+else skip "clamd confirmation tests (no clamd)"; fi
+
+# ---- v4 GUI: drag and drop, theme, resize
+if command -v Xvfb >/dev/null && command -v xdotool >/dev/null && command -v gcc >/dev/null; then
+  cat > $T/xdnd.c <<'CEOF'
+/* minimal XDnD source: xdnd <window-id> <uri-list> */
+#include <X11/Xlib.h>
+#include <X11/Xatom.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+int main(int c, char **v) {
+    if (c != 3) return 2;
+    Display *d = XOpenDisplay(0); if (!d) return 2;
+    Window dst = strtoul(v[1], 0, 0), src = XCreateSimpleWindow(d, DefaultRootWindow(d), 0, 0, 1, 1, 0, 0, 0);
+#define A(n) XInternAtom(d, n, False)
+    Atom sel = A("XdndSelection"), uri = A("text/uri-list");
+    XSetSelectionOwner(d, sel, src, CurrentTime);
+    const char *types[] = {"XdndEnter", "XdndPosition", "XdndDrop"};
+    for (int i = 0; i < 3; i++) {
+        XEvent e; memset(&e, 0, sizeof e); e.xclient.type = ClientMessage; e.xclient.window = dst; e.xclient.message_type = A(types[i]); e.xclient.format = 32; e.xclient.data.l[0] = src;
+        if (i == 0) { e.xclient.data.l[1] = 5L << 24; e.xclient.data.l[2] = uri; }
+        if (i == 1) { e.xclient.data.l[2] = (300L << 16) | 300; e.xclient.data.l[4] = A("XdndActionCopy"); }
+        XSendEvent(d, dst, False, 0, &e); XFlush(d); usleep(200000);
+    }
+    for (int i = 0; i < 300; i++) {
+        while (XPending(d)) {
+            XEvent e; XNextEvent(d, &e);
+            if (e.type != SelectionRequest) continue;
+            XSelectionRequestEvent *r = &e.xselectionrequest;
+            XChangeProperty(d, r->requestor, r->property, r->target, 8, PropModeReplace, (unsigned char *)v[2], (int)strlen(v[2]));
+            XEvent n; memset(&n, 0, sizeof n); n.xselection.type = SelectionNotify; n.xselection.requestor = r->requestor; n.xselection.selection = r->selection; n.xselection.target = r->target; n.xselection.property = r->property; n.xselection.time = r->time;
+            XSendEvent(d, r->requestor, False, 0, &n); XFlush(d); usleep(300000); return 0;
+        }
+        usleep(10000);
+    }
+    return 1;
+}
+CEOF
+  if gcc -o $T/xdnd $T/xdnd.c -lX11 2>/dev/null; then
+    export DISPLAY=:79; (Xvfb :79 -screen 0 1600x1000x24 >/dev/null 2>&1 &); sleep 1
+    setcfg action 0; setcfg close_to_tray 0; setcfg theme 0; rm -f $T/home/data/reports/*; mkdir -p "$T/drop dir"; BAD dnd > "$T/drop dir/dropped.bin"
+    $GUI >$T/gdnd.out 2>&1 & DP=$!; sleep 2; WID=$(xdotool search --name 'ClamGUI v5' | head -1)
+    $T/xdnd $WID "file://$T/drop%20dir
+"; sleep 4
+    chk "v4: a folder dropped on the window (percent-encoded URI) is scanned" "grep -l 'dropped.bin' $T/home/data/reports/scan-*-infected.log >/dev/null 2>&1"
+    xdotool mousemove --window $WID 1000 36 click 1; sleep 1; WID=$(xdotool search --onlyvisible --name 'ClamGUI v5' | head -1)
+    chk "v4: theme button rebuilds the window and saves the choice" "[ -n \"$WID\" ] && grep -q '^theme=1' $T/home/config/clamgui.conf && kill -0 $DP"
+    xdotool windowsize $WID 1500 950; sleep 1; for k in 1 2 3 4 5 6 7 8 9 0; do xdotool key --window $WID ctrl+$k; sleep .2; done
+    chk "v4: keyboard page shortcuts and resizing keep the GUI alive" "kill -0 $DP"
+    xdotool key --window $WID Escape; sleep .5; chk "v4: Escape does not close the program" "kill -0 $DP"
+    xdotool key --window $WID ctrl+q; sleep 1.5; chk "v4: Ctrl+Q quits" "! kill -0 $DP 2>/dev/null"
+    kill $DP 2>/dev/null; setcfg theme 0; pkill -f "Xvfb :79"; sleep 1; rm -f /tmp/.X79-lock /tmp/.X11-unix/X79
+  else skip "drag-and-drop test (libX11 headers missing)"; fi
+else skip "v4 GUI tests (Xvfb/xdotool/gcc missing)"; fi
 
 echo; echo "RESULT: $P passed, $F failed, $S skipped"
 [ $F -eq 0 ]

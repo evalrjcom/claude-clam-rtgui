@@ -15,5 +15,5 @@ fetch() {
   [ "$(sha256sum "$dest" | cut -d' ' -f1)" = "$sha" ] || { rm -f "$dest"; die "sha256 mismatch for $url"; }
 }
 # highest-numbered clamgui_vN.cpp (filename versioning)
-gui_src() { ls "$ROOT"/clamgui/clamgui_v*.cpp | sed -E 's/.*clamgui_v([0-9]+)\.cpp/\1 &/' | sort -n | tail -1 | cut -d' ' -f2; }
+gui_src() { ls "$ROOT"/clamgui/clamgui_v*.cpp | grep -E "/clamgui_v[0-9]+\.cpp$" | sed -E "s/.*clamgui_v([0-9]+)\.cpp/\1 &/" | sort -n | tail -1 | cut -d" " -f2; }
 gui_ver() { basename "$(gui_src)" .cpp | sed 's/clamgui_v//'; }

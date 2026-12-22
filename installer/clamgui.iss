@@ -1,4 +1,4 @@
-; Inno Setup script.  Build:  ISCC /DGuiVer=2 /DSuiteVer=2026.11 /DClamAVVer=1.5.4 installer\clamgui.iss    (stage the payload first: tools/stage_installer.sh)
+; Inno Setup script.  Build:  ISCC /DGuiVer=5 /DSuiteVer=2026.12 /DClamAVVer=1.5.5 installer\clamgui.iss    (stage the payload first: tools/stage_installer.sh)
 #ifndef GuiVer
   #error Pass /DGuiVer=N (the ClamGUI major version = the number in clamgui_vN)
 #endif

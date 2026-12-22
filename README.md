@@ -2,17 +2,20 @@
 
 A ClamWin-style desktop front-end (**ClamGUI**) and a real-time on-access scanner (**clamrt**) for [ClamAV](https://www.clamav.net/), with a pinned-dependency CI/CD pipeline. Windows and Linux.
 
-> **Status:** ClamGUI **v3** (audit release), clamrt **v4**, ClamAV **1.5.4**. Built and tested on Linux; the Windows build compiles but has not been run by the author. See [Verification status](#verification-status).
+> **Status:** ClamGUI **v5** (faster rescans, canaries, rule packs, allow list, audit log), clamrt **v4**, ClamAV **1.5.5**. Built and tested on Linux; the Windows build compiles but has not been run by the author. See [Verification status](#verification-status).
 
 ## Components
 
 | Component | Where | What it is | Needs ClamAV at build time? |
 |---|---|---|---|
-| **ClamGUI** | `clamgui/clamgui_v3.cpp` | Single-file C++17 / FLTK 1.3 GUI. Drives the official ClamAV command-line tools; contains no scan engine. | No |
+| **ClamGUI** | `clamgui/clamgui_v5.cpp` | Single-file C++17 / FLTK 1.3 GUI. Drives the official ClamAV command-line tools; contains no scan engine. | No |
 | **clamrt** | `clamrt/` | Real-time scanner: fanotify (Linux) / minifilter hooks (Windows). Talks to `clamd` over INSTREAM; does not link libclamav. | No |
 | **ClamAV** | pinned in `deps.env` | Upstream engine. Linux: built from the pinned source tarball. Windows: the official Cisco zip, sha256-verified. | — |
 
 ## ClamGUI features
+
+- Sidebar interface with a status dashboard, light/dark themes, drag-and-drop scanning and keyboard shortcuts (Ctrl+1…0, Ctrl+O, F5, Ctrl+Q).
+- Folder-scan detections are confirmed by a second pass before anything is deleted or quarantined.
 
 - **Scanning:** on-demand scan of files/folders, headless CLI mode with exit codes (0 clean / 1 infected / 2 error), optional fast engine via a managed `clamd` (`clamdscan`).
 - **Automatic scans:** new USB/removable media, finished downloads, and recent-files triage ordered by file-type risk.
@@ -33,6 +36,11 @@ clamgui --scheduled-scan | --scheduled-update | --install-schedule | --remove-sc
 clamgui --quarantine-list | --restore ID [--to DIR] [--force] | --delete ID
 clamgui --export-evidence FILE | --verify-export FILE
 clamgui --lookup SHA256 | --sha256 FILE... | --policy-sign FILE
+clamgui --explain FILE [--threat NAME]
+clamgui --allow SHA256 [--days N] [--note TEXT] | --unallow SHA256 | --allow-list
+clamgui --audit-verify [HEAD] | --audit-head
+clamgui --canary-plant DIR | --canary-check | --canary-remove
+clamgui --rules-install FILE.yar [--sig FILE] | --rules-list | --rules-remove NAME
 clamgui --service | --print-systemd-unit | --install-service | --remove-service
 clamgui --install-filemanager | --remove-filemanager
 clamgui --home DIR                    portable mode (also CLAMGUI_HOME=DIR)
@@ -48,8 +56,8 @@ Requirements: g++ ≥ 9 (C++17), FLTK 1.3 (`fltk-config`), and for Windows `x86_
 
 ```bash
 # Linux (what tools/build_clamgui.sh runs)
-g++ -std=gnu++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -o clamgui_v3 \
-    clamgui/clamgui_v3.cpp $(fltk-config --cxxflags --ldstaticflags) -pthread
+g++ -std=gnu++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -o clamgui_v5 \
+    clamgui/clamgui_v5.cpp $(fltk-config --cxxflags --ldstaticflags) -pthread
 ```
 
 Or use the helper scripts:
@@ -66,7 +74,8 @@ tools/stage_installer.sh           # payload for installer/clamgui.iss (Inno Set
 ## Test
 
 ```
-tools/test_clamgui_e2e.sh [none|asan|tsan]   # 110 checks: CLI, odd paths, symlinks, vault, scheduler, intel mock, policy, GUI smoke (Xvfb)
+tools/test_clamgui_unit.sh [none|asan|tsan]  # 105 unit checks of the v5 logic
+tools/test_clamgui_e2e.sh [none|asan|tsan]   # 168 checks: CLI, odd paths, vault, scheduler, policy, v5 features, GUI smoke (Xvfb)
 tools/test_clamrt_unit.sh                    # 30 unit tests, ASan+UBSan
 tools/test_clamrt_e2e.sh                     # needs root + fanotify
 tools/check_versions.sh                      # filename version == every in-file/doc/installer reference
@@ -77,7 +86,7 @@ The e2e script expects the ClamAV tools via env vars `CLAMSCAN`, `FRESHCLAM`, `C
 ## Repository layout
 
 ```
-clamgui/      ClamGUI source, e2e test, guide (versioned: clamgui_vN.*)
+clamgui/      ClamGUI source, unit + e2e tests, guide (versioned: clamgui_vN.*)
 clamrt/       real-time scanner sources, tests, guide
 tools/        build, test, pin and bump scripts
 cmake/        mingw-w64 toolchain file
@@ -98,7 +107,7 @@ A new ClamAV release is a one-line PR to `deps.env`. CI never downloads "latest"
 
 ### One-time setup
 
-1. ClamAV hashes in `deps.env` are filled in (computed from the 1.5.4 release assets — compare with Cisco's release page). FLTK is pinned to a git commit. For a new ClamAV version run `tools/bump_clamav.sh`.
+1. ClamAV hashes in `deps.env` are filled in (computed from the 1.5.5 release assets — compare with Cisco's release page). FLTK is pinned to a git commit. For a new ClamAV version run `tools/bump_clamav.sh`.
 2. Protect `main`: PRs only, required checks = every job in `ci.yml`.
 3. Create a `release` environment with a required reviewer; add signing secrets (`SIGN_WITH=azure`, `AZURE_*`, `SIGN_*`) or swap in your own signtool step.
 4. Edit `installer/clamgui.iss` (new AppId GUID, publisher, URL) and `installer/licenses/*`.
@@ -109,7 +118,7 @@ Renaming `clamgui_vN.cpp` → `clamgui_vN+1.cpp` means renaming the guide and e2
 
 ## Verification status
 
-Tested: ClamGUI v3 e2e **110/110** on Linux normal, ASan+UBSan and TSan builds (against ClamAV 1.5.4 built from source), mingw `-Werror` build.
+Tested: ClamGUI v5 unit tests **105 passed**, e2e **167 passed, 1 skipped** on Linux normal, ASan+UBSan and TSan builds (against the distribution's ClamAV 1.5.5), mingw `-Werror` build.
 
 Not verified — treat as unproven until you run it:
 - The Windows exe has never been run (no Windows machine or Wine was available); the Windows service, tray and PowerShell-notification paths are compile-checked only.
@@ -120,7 +129,7 @@ Not verified — treat as unproven until you run it:
 
 ## Documentation
 
-- `clamgui/clamgui_guide_v3.md` — audit summary, changelog, limits, ideas.
+- `clamgui/clamgui_guide_v5.md` — audit summary, changelog, limits, ideas.
 - `clamrt/clamrt_guide_v4.md` — real-time scanner guide.
 
 ## License

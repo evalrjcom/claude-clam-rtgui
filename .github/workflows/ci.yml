@@ -58,6 +58,7 @@ jobs:
       - run: chmod -R +x build/clamav-linux/bin
       - run: sudo apt-get update && sudo apt-get install -y g++ libfltk1.3-dev xvfb xdotool stalonetray imagemagick curl openssl cron libx11-dev libxft-dev libxinerama-dev libxcursor-dev libxfixes-dev
       - run: tools/build_clamgui.sh linux ${{ matrix.san }}   # -Wall -Wextra -Werror
+      - run: tools/test_clamgui_unit.sh ${{ matrix.san }}
       - run: sudo -E env "PATH=$PATH" tools/test_clamgui_e2e.sh ${{ matrix.san }}
       - if: always()
         uses: actions/upload-artifact@v4
